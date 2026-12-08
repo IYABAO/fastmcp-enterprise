@@ -15,9 +15,13 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastmcp.server.context import Context
-from fastmcp.server.middleware import Middleware, MiddlewareContext
+from fastmcp.server.middleware import Middleware
 
+from enterprise_mcp.auth.identity import (
+    bind_client_id,
+    current_client_id,
+    reset_client_id,
+)
 from enterprise_mcp.metrics import MetricsRegistry
 from enterprise_mcp.middleware.audit import AuditLogger
 from enterprise_mcp.middleware.desensitize import desensitize_value
@@ -49,12 +53,7 @@ class AuditMiddleware(Middleware):
 
     @staticmethod
     def _extract_client(context) -> str | None:
-        c = getattr(context, "fastmcp_context", None)
-        if isinstance(c, Context):
-            state = c.request_state
-            if state:
-                return state.get("client_id")
-        return None
+        return current_client_id(default=None)
 
     @staticmethod
     def _extract_tool_name(context) -> str | None:
@@ -115,20 +114,20 @@ class DesensitizeMiddleware(Middleware):
 
 
 class SessionIsolationMiddleware(Middleware):
-    """会话隔离中间件：把 client_id 写入 request_state，供业务工具读取。
+    """会话隔离中间件：把鉴权 client_id 绑定到当前请求上下文。
 
     多租户场景下，不同客户端（client）只能访问各自的数据。
+    FastMCP 4.x 的 `Context.request_state` 是 InputRequiredResult 的
+    opaque 字符串，不能当 dict 写入；身份统一从 AccessToken 解析。
     """
 
-    async def on_initialize(self, context, call_next):
-        result = await call_next(context)
-        c = getattr(context, "fastmcp_context", None)
-        if isinstance(c, Context):
-            # 从上下文注入默认 client（HTTP 层由鉴权 Provider 写入真实 client_id）
-            state = c.request_state
-            if state is not None and "client_id" not in state:
-                state["client_id"] = "anonymous"
-        return result
+    async def on_request(self, context, call_next):
+        client_id = current_client_id(default=None)
+        token = bind_client_id(client_id)
+        try:
+            return await call_next(context)
+        finally:
+            reset_client_id(token)
 
 
 class MetricsMiddleware(Middleware):
@@ -186,9 +185,5 @@ class CustomRateLimitMiddleware(Middleware):
 
     @staticmethod
     def _client_key(context) -> str:
-        c = getattr(context, "fastmcp_context", None)
-        if isinstance(c, Context):
-            state = c.request_state
-            if state:
-                return state.get("client_id", "anonymous")
-        return "anonymous"
+        client_id = current_client_id(default="anonymous")
+        return client_id or "anonymous"

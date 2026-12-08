@@ -34,7 +34,7 @@
 - 🧩 **会话隔离**：多租户数据隔离，不同 client 只见自己的数据
 - 📦 **开箱即用**：自带简历检索、人才画像示例业务工具
 - 🚀 **部署就绪**：Dockerfile / docker-compose / K8s Deployment / GitHub Actions CI
-- 🧪 **测试完备**：单元 + 集成测试（19 个用例），可直接跑 CI
+- 🧪 **测试完备**：单元 + 集成测试（27 个用例），可直接跑 CI
 
 ## 快速开始 Quick Start
 
@@ -72,7 +72,7 @@ async with Client("http://localhost:8080/mcp", auth="你的-token") as client:
     result = await client.call_tool("resume_search", {"query": {"keyword": "MCP", "min_years": 5}})
 ```
 
-无 token 或 token 错误会被 **401 拒绝**。
+`resume_search` 返回的 `client_id` 由 Bearer Token 派生，不同 token 得到不同身份；审计与限流共用这份身份。无 token 或 token 错误会被 **401 拒绝**。
 
 ### 5. 本地调试（STDIO 模式）
 
@@ -91,6 +91,7 @@ fastmcp-enterprise/
 │   ├── config/settings.py     # 配置管理（env / .env）
 │   ├── auth/
 │   │   ├── authenticator.py   # Token 校验 + 会话注册表
+│   │   ├── identity.py        # 当前请求的鉴权 client_id
 │   │   └── provider.py        # FastMCP AuthProvider 实现
 │   ├── middleware/
 │   │   ├── middleware.py      # 审计 / 脱敏 / 会话隔离 / 限流 / 指标中间件
@@ -177,7 +178,7 @@ def register_tools(mcp: FastMCP) -> None:
 
 ```bash
 pytest tests/ -v
-# 19 passed
+# 27 passed
 ```
 
 ## Roadmap

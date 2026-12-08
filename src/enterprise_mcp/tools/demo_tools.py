@@ -16,8 +16,8 @@ from __future__ import annotations
 from typing import Any
 
 from enterprise_mcp.auth.authenticator import SessionRegistry
+from enterprise_mcp.auth.identity import current_client_id
 from fastmcp import FastMCP
-from fastmcp.server.context import Context
 from pydantic import BaseModel, Field
 
 # 模拟人才库（生产环境应替换为 ES / MySQL）
@@ -75,17 +75,14 @@ def register_tools(mcp: FastMCP) -> None:
     """把示例工具注册到 MCP Server。"""
 
     @mcp.tool()
-    async def resume_search(query: ResumeQuery, ctx: Context) -> dict[str, Any]:
+    async def resume_search(query: ResumeQuery) -> dict[str, Any]:
         """在海量人才库中检索符合条件的简历，支持关键词与工作年限过滤。
 
         Args:
             query: 检索参数（关键词、最低年限、返回条数）
         """
-        # 会话隔离：每个 client 只能看到自己的数据（demo 中同一份数据）
-        client_id = "unknown"
-        rs = getattr(ctx, "request_state", None)
-        if rs:
-            client_id = rs.get("client_id", "unknown")
+        # 会话隔离：client_id 来自 Bearer Token（无鉴权时为 anonymous）
+        client_id = current_client_id("anonymous")
 
         kw = query.keyword.lower()
         results = [

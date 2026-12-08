@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-08
+
+### Fixed
+
+- 鉴权身份贯通：`resume_search` 返回的 `client_id` 改为从 Bearer Token 派生，不再固定为 `"unknown"`；不同 token 得到不同 client_id。
+- 审计中间件与限流中间件统一使用同一身份来源（`fastmcp.server.dependencies.get_access_token()`），修复 `Context.request_state` 被误当 dict 使用的问题；FastMCP 4.2.5 中该属性是 InputRequiredResult 的 opaque 字符串。
+- `SessionIsolationMiddleware` 改为请求级绑定 client_id，避免身份在请求间泄漏。
+
+### Tests
+
+- 新增 8 个测试：真实 ASGI HTTP 鉴权调用、双 token 身份区分、错误 token 401、默认中间件栈、审计 client_id、按 token 限流分桶、未鉴权回退。
+- 测试用例从 19 个增加到 27 个。
+
 ## 2026-11-25
 
 ### Added
