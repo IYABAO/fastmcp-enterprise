@@ -29,6 +29,26 @@ def _env_list(key: str, default: list[str] | None = None) -> list[str]:
     return [item.strip() for item in val.split(",") if item.strip()]
 
 
+def _env_opt_str(key: str) -> str | None:
+    """读取可空字符串环境变量（空字符串按未设置处理）。"""
+    val = os.getenv(key)
+    if val is None or not val.strip():
+        return None
+    return val.strip()
+
+
+def _env_int(key: str, default: int) -> int:
+    """解析整型环境变量，非法值回落到默认值。"""
+    val = os.getenv(key)
+    if val is None or not val.strip():
+        return default
+    try:
+        return int(val.strip())
+    except ValueError:
+        return default
+
+
+
 @dataclass(frozen=True)
 class Settings:
     """服务配置项。"""
@@ -39,7 +59,14 @@ class Settings:
 
     # 鉴权
     auth_enabled: bool = True
+    # static：静态 API Token；jwt：校验 IdP 签发的 HS256 JWT
+    auth_mode: str = "static"
     api_tokens: list[str] = field(default_factory=lambda: ["dev-token-123", "dev-token-456"])
+    auth_jwt_secret: str = ""
+    auth_jwt_issuer: str | None = None
+    auth_jwt_audience: str | None = None
+    auth_jwt_leeway_seconds: int = 0
+    auth_jwt_required_scopes: list[str] = field(default_factory=list)
 
     # 限流
     rate_limit_enabled: bool = True
@@ -77,7 +104,13 @@ class Settings:
         return cls(
             server_name=os.getenv("MCP_SERVER_NAME", "enterprise-mcp"),
             auth_enabled=_env_bool("AUTH_ENABLED", True),
+            auth_mode=(os.getenv("AUTH_MODE", "static").strip().lower() or "static"),
             api_tokens=_env_list("API_TOKENS", ["dev-token-123", "dev-token-456"]),
+            auth_jwt_secret=os.getenv("AUTH_JWT_SECRET", "").strip(),
+            auth_jwt_issuer=_env_opt_str("AUTH_JWT_ISSUER"),
+            auth_jwt_audience=_env_opt_str("AUTH_JWT_AUDIENCE"),
+            auth_jwt_leeway_seconds=max(0, _env_int("AUTH_JWT_LEEWAY_SECONDS", 0)),
+            auth_jwt_required_scopes=_env_list("AUTH_JWT_REQUIRED_SCOPES", []),
             rate_limit_enabled=_env_bool("RATE_LIMIT_ENABLED", True),
             rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
             desensitize_enabled=_env_bool("DESENSITIZE_ENABLED", True),

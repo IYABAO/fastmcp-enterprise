@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-23
+
+### Added
+
+- 新增 `AUTH_MODE=jwt`：`JWTTokenAuthProvider` 校验 IdP 签发的 HS256 JWT，`client_id` 取 `client_id` 声明（缺省回退 `sub`），作用域读 `scope`/`scp`。
+- 新增 `auth/jwt.py`（仅标准库）：`encode_hs256` / `decode_hs256`，校验签名、`exp`/`nbf`（带 leeway）与可选 `iss`/`aud`；只接受 `alg=HS256`，`none`/`HS512` 等一律拒绝。
+- 新增配置：`AUTH_MODE`、`AUTH_JWT_SECRET`、`AUTH_JWT_ISSUER`、`AUTH_JWT_AUDIENCE`、`AUTH_JWT_LEEWAY_SECONDS`、`AUTH_JWT_REQUIRED_SCOPES`，并同步 `.env.example` 与 README。
+- fail-closed：`AUTH_MODE=jwt` 未配 `AUTH_JWT_SECRET`、或 `AUTH_MODE` 非法时，`build_server` 直接抛错，避免鉴权静默失效。
+
+### Tests
+
+- 新增 `tests/test_jwt_auth.py` 17 个用例：编解码往返、payload 篡改、错密钥、过期与 leeway、`alg=none`/`HS512` 拒绝、iss/aud 不匹配、作用域要求、真实 ASGI HTTP 200（client_id 来自声明）与 401、模式隔离、fail-closed 配置校验、环境变量解析。
+- 测试用例从 27 个增加到 44 个。
+
 ## 2026-12-08
 
 ### Fixed

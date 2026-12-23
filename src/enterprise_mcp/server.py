@@ -17,7 +17,7 @@ import uvicorn
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from enterprise_mcp.auth import BearerTokenAuthProvider
+from enterprise_mcp.auth import BearerTokenAuthProvider, JWTTokenAuthProvider
 from enterprise_mcp.config import Settings, get_settings
 from enterprise_mcp.metrics import MetricsRegistry
 from enterprise_mcp.middleware import (
@@ -34,6 +34,38 @@ from fastmcp import FastMCP
 logger = logging.getLogger("enterprise_mcp")
 
 
+def _build_auth_provider(settings: Settings) -> Any:
+    """按 AUTH_MODE 构造鉴权 Provider；配置不完整直接报错，不做静默降级。"""
+    base_url = f"http://{settings.host}:{settings.port}"
+    mode = (settings.auth_mode or "static").strip().lower()
+
+    if mode == "static":
+        return BearerTokenAuthProvider(
+            tokens=settings.api_tokens,
+            base_url=base_url,
+            required_scopes=["read", "write"],
+        )
+
+    if mode == "jwt":
+        if not settings.auth_jwt_secret:
+            raise ValueError(
+                "AUTH_MODE=jwt 需要设置 AUTH_JWT_SECRET（HS256 共享密钥），"
+                "否则拒绝启动，避免鉴权形同虚设"
+            )
+        return JWTTokenAuthProvider(
+            secret=settings.auth_jwt_secret,
+            base_url=base_url,
+            required_scopes=settings.auth_jwt_required_scopes or None,
+            issuer=settings.auth_jwt_issuer,
+            audience=settings.auth_jwt_audience,
+            leeway_seconds=settings.auth_jwt_leeway_seconds,
+        )
+
+    raise ValueError(
+        f"不支持的 AUTH_MODE：{settings.auth_mode}（可选 static / jwt）"
+    )
+
+
 def build_server(settings: Settings | None = None) -> FastMCP:
     """构建并组装企业级 MCP Server。
 
@@ -43,14 +75,10 @@ def build_server(settings: Settings | None = None) -> FastMCP:
     settings = settings or get_settings()
     metrics = MetricsRegistry()
 
-    # 1. 鉴权（HTTP 层 Bearer Token）
+    # 1. 鉴权（HTTP 层：静态 Token 或 JWT）
     auth_provider = None
     if settings.auth_enabled:
-        auth_provider = BearerTokenAuthProvider(
-            tokens=settings.api_tokens,
-            base_url=f"http://{settings.host}:{settings.port}",
-            required_scopes=["read", "write"],
-        )
+        auth_provider = _build_auth_provider(settings)
 
     # 2. 初始化 Server
     mcp = FastMCP(

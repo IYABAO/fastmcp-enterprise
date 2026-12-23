@@ -26,7 +26,7 @@
 
 ## 特性 Features
 
-- 🔐 **企业级鉴权**：Bearer Token AuthProvider（可扩展 JWT / OAuth2 / mTLS）
+- 🔐 **企业级鉴权**：静态 Bearer Token 或 **HS256 JWT**（IdP 签发，零第三方依赖，可扩展 OAuth2 / mTLS）
 - 🛡 **数据脱敏**：手机号、身份证、邮箱等 PII 自动脱敏（字段级 + 正则级）
 - ⏱ **限流**：滑动窗口限流器，按客户端维度（可替换 Redis 多实例共享）
 - 📋 **审计日志**：记录每次工具调用的调用方 / 时间 / 入参 / 出参
@@ -34,7 +34,7 @@
 - 🧩 **会话隔离**：多租户数据隔离，不同 client 只见自己的数据
 - 📦 **开箱即用**：自带简历检索、人才画像示例业务工具
 - 🚀 **部署就绪**：Dockerfile / docker-compose / K8s Deployment / GitHub Actions CI
-- 🧪 **测试完备**：单元 + 集成测试（27 个用例），可直接跑 CI
+- 🧪 **测试完备**：单元 + 集成测试（44 个用例），可直接跑 CI
 
 ## 快速开始 Quick Start
 
@@ -92,7 +92,8 @@ fastmcp-enterprise/
 │   ├── auth/
 │   │   ├── authenticator.py   # Token 校验 + 会话注册表
 │   │   ├── identity.py        # 当前请求的鉴权 client_id
-│   │   └── provider.py        # FastMCP AuthProvider 实现
+│   │   ├── jwt.py             # HS256 JWT 编解码与声明校验（stdlib）
+│   │   └── provider.py        # AuthProvider：静态 Token / JWT
 │   ├── middleware/
 │   │   ├── middleware.py      # 审计 / 脱敏 / 会话隔离 / 限流 / 指标中间件
 │   │   ├── desensitize.py     # PII 脱敏引擎
@@ -113,8 +114,14 @@ fastmcp-enterprise/
 
 | 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `AUTH_ENABLED` | `true` | 是否启用 Token 鉴权 |
-| `API_TOKENS` | `dev-token-123,dev-token-456` | 允许的 Token 列表（逗号分隔） |
+| `AUTH_ENABLED` | `true` | 是否启用鉴权 |
+| `AUTH_MODE` | `static` | 鉴权模式：`static`（静态 Token）/ `jwt`（HS256 JWT） |
+| `API_TOKENS` | `dev-token-123,dev-token-456` | `static` 模式允许的 Token 列表（逗号分隔） |
+| `AUTH_JWT_SECRET` | 空 | `jwt` 模式的 HS256 共享密钥；为空时拒绝启动 |
+| `AUTH_JWT_ISSUER` | 空 | 可选，要求 JWT `iss` 等于该值 |
+| `AUTH_JWT_AUDIENCE` | 空 | 可选，要求 JWT `aud` 包含该值 |
+| `AUTH_JWT_LEEWAY_SECONDS` | `0` | 可选，`exp`/`nbf` 允许的时钟偏差秒数 |
+| `AUTH_JWT_REQUIRED_SCOPES` | 空 | 可选，要求 JWT `scope`/`scp` 包含的作用域（逗号分隔） |
 | `RATE_LIMIT_ENABLED` | `true` | 是否启用限流 |
 | `RATE_LIMIT_PER_MINUTE` | `60` | 每客户端每分钟最大请求数 |
 | `DESENSITIZE_ENABLED` | `true` | 是否启用响应脱敏 |
@@ -124,6 +131,51 @@ fastmcp-enterprise/
 | `METRICS_ENABLED` | `true` | 是否暴露 Prometheus `/metrics` |
 | `REDIS_ENABLED` | `false` | 是否启用 Redis（跨实例限流/会话） |
 | `HOST` / `PORT` | `0.0.0.0` / `8080` | HTTP 监听地址 |
+
+## JWT 鉴权（接入企业 IdP）
+
+企业里客户端凭证通常由 IdP（Keycloak / Auth0 / 自研 SSO）签发成 JWT。把 `AUTH_MODE` 切成 `jwt` 后，服务端直接用标准库校验签名与声明，不引入额外依赖：
+
+```bash
+export AUTH_MODE=jwt
+export AUTH_JWT_SECRET=dev-jwt-secret-2026        # 与 IdP 协商的 HS256 共享密钥
+export AUTH_JWT_ISSUER=https://idp.example.com     # 可选：校验 iss
+export AUTH_JWT_AUDIENCE=mcp-api                   # 可选：校验 aud
+export AUTH_JWT_LEEWAY_SECONDS=30                  # 可选：容忍时钟偏差
+export AUTH_JWT_REQUIRED_SCOPES=read,write         # 可选：要求 scope 声明
+python -m enterprise_mcp.server
+```
+
+本地造一个测试 token（生产环境由 IdP 签发，这里只是调试助手）：
+
+```python
+from enterprise_mcp.auth.jwt import encode_hs256
+
+token = encode_hs256(
+    {"client_id": "tenant-demo", "scope": "read write", "exp": 1893456000},
+    secret="dev-jwt-secret-2026",
+)
+```
+
+客户端用法与静态 Token 完全一致，把 JWT 当 Bearer 传即可：
+
+```python
+async with Client("http://localhost:8080/mcp", auth=token) as client:
+    result = await client.call_tool("resume_search", {"query": {"keyword": "MCP"}})
+    # 返回的 client_id 就是 token 里的 "tenant-demo"；审计与限流共用这份身份
+```
+
+行为约定（全部有测试覆盖）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 签名正确、声明齐全 | 200，`client_id` 取 `client_id` 声明，缺省回退 `sub` |
+| 签名/密钥不对、payload 被改 | 401（带 `WWW-Authenticate`） |
+| `exp` 过期 / `nbf` 未生效（超出 leeway） | 401 |
+| `alg=none`、`alg=HS512` 等非 HS256 | 401（防 alg 混淆） |
+| `iss` / `aud` 不匹配 | 401 |
+| `AUTH_MODE=jwt` 但没配 `AUTH_JWT_SECRET` | **启动即报错**，不会静默放行 |
+| `AUTH_MODE=static` 时传 JWT | 401（模式隔离，不混用） |
 
 ## 部署 Deployment
 
@@ -178,13 +230,14 @@ def register_tools(mcp: FastMCP) -> None:
 
 ```bash
 pytest tests/ -v
-# 27 passed
+# 44 passed
 ```
 
 ## Roadmap
 
 - [ ] Redis 多实例限流 / 会话共享实现
-- [ ] JWT / OAuth2 鉴权 Provider 示例
+- [x] JWT（HS256）鉴权 Provider
+- [ ] OAuth2 鉴权 Provider 示例
 - [x] Prometheus 指标暴露（`/metrics`）
 - [ ] OpenTelemetry 链路追踪
 

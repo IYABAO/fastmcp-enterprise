@@ -4,11 +4,13 @@
 """
 
 import asyncio
+import os
 
 from fastmcp import Client
 
-SERVER_URL = "http://localhost:8080/mcp"
-API_TOKEN = "dev-token-123"  # 与 .env 中的 API_TOKENS 保持一致
+SERVER_URL = os.getenv("MCP_SERVER_URL", "http://localhost:8080/mcp")
+# static 模式填 API_TOKENS 里的静态 token；jwt 模式填 IdP 签发的 JWT（同样走 Bearer）
+API_TOKEN = os.getenv("MCP_AUTH_TOKEN", "dev-token-123")
 
 
 async def main() -> None:
